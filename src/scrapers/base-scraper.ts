@@ -60,6 +60,10 @@ export class BaseScraper<TCredentials extends ScraperCredentials> implements Scr
     }
     this.emitProgress(ScraperProgressTypes.EndScraping);
 
+    if ('passwordChangeStatus' in loginResult && loginResult.passwordChangeStatus) {
+      scrapeResult = { ...scrapeResult, passwordChangeStatus: loginResult.passwordChangeStatus };
+    }
+
     return scrapeResult;
   }
 

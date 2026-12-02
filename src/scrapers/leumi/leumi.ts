@@ -6,6 +6,7 @@ import { clickButton, fillInput, pageEvalAll, waitUntilElementFound } from '../.
 import { fetchGetWithinPage } from '../../helpers/fetch';
 import { getRawTransaction } from '../../helpers/transactions';
 import { waitForNavigation } from '../../helpers/navigation';
+import { fillPasswordChangeForm, submitForm } from '../../helpers/password-change';
 import { TransactionStatuses, TransactionTypes, type Transaction, type TransactionsAccount } from '../../transactions';
 import { BaseScraperWithBrowser, LoginResults, type LoginOptions } from '../base-scraper-with-browser';
 import { type ScraperOptions, type ScraperScrapingResult } from '../interface';
@@ -22,6 +23,8 @@ const DATE_FORMAT = 'DD.MM.YY';
 const ACCOUNT_BLOCKED_MSG = 'המנוי חסום';
 const INVALID_PASSWORD_MSG = 'אחד או יותר מפרטי ההזדהות שמסרת שגויים. ניתן לנסות שוב';
 const CHANGE_PASSWORD_MODAL_SELECTOR = 'form input[name="newPwd"]';
+const CHANGE_PASSWORD_FORM_SELECTOR = 'form:has(input[name="newPwd"])';
+const PASSWORD_CHANGE_TIMEOUT = 60000;
 
 interface SavingsDepositItem {
   index: string;
@@ -335,6 +338,29 @@ async function waitForPostLogin(page: Page): Promise<void> {
   ]);
 }
 
+async function submitPasswordChange(page: Page, currentPassword: string, newPassword: string): Promise<void> {
+  const filled = await fillPasswordChangeForm(page, CHANGE_PASSWORD_FORM_SELECTOR, currentPassword, newPassword);
+  debug(`filled change password form (current: ${filled.current}, new: ${filled.new})`);
+  await submitForm(page, CHANGE_PASSWORD_FORM_SELECTOR);
+}
+
+async function waitForPasswordChangeResult(page: Page): Promise<void> {
+  // the modal stays open when the new password is rejected, so a timeout here is a valid outcome
+  await page
+    .waitForFunction(
+      selector => !document.querySelector(selector),
+      { timeout: PASSWORD_CHANGE_TIMEOUT },
+      CHANGE_PASSWORD_MODAL_SELECTOR,
+    )
+    .catch(() => debug('change password modal is still shown'));
+
+  await Promise.race([
+    waitUntilElementFound(page, 'a[title="דלג לחשבון"]', true, PASSWORD_CHANGE_TIMEOUT),
+    waitUntilElementFound(page, 'div.main-content', false, PASSWORD_CHANGE_TIMEOUT),
+    waitUntilElementFound(page, CHANGE_PASSWORD_MODAL_SELECTOR, true, PASSWORD_CHANGE_TIMEOUT),
+  ]).catch(() => debug('no post password change state found'));
+}
+
 type ScraperSpecificCredentials = { username: string; password: string };
 
 class LeumiScraper extends BaseScraperWithBrowser<ScraperSpecificCredentials> {
@@ -347,6 +373,12 @@ class LeumiScraper extends BaseScraperWithBrowser<ScraperSpecificCredentials> {
       postAction: async () => waitForPostLogin(this.page),
       possibleResults: getPossibleLoginResults(),
     };
+  }
+
+  protected async changePassword(credentials: ScraperSpecificCredentials, newPassword: string) {
+    await submitPasswordChange(this.page, credentials.password, newPassword);
+    await waitForPasswordChangeResult(this.page);
+    return this.detectLoginResult(getPossibleLoginResults());
   }
 
   async fetchData(): Promise<ScraperScrapingResult> {

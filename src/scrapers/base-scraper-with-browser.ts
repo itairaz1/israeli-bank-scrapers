@@ -5,7 +5,7 @@ import { clickButton, fillInput, waitUntilElementFound } from '../helpers/elemen
 import { getCurrentUrl, waitForNavigation } from '../helpers/navigation';
 import { BaseScraper } from './base-scraper';
 import { ScraperErrorTypes } from './errors';
-import { type ScraperCredentials, type ScraperScrapingResult } from './interface';
+import { type PasswordChangeStatus, type ScraperCredentials, type ScraperScrapingResult } from './interface';
 
 const debug = getDebug('base-scraper-with-browser');
 
@@ -71,6 +71,18 @@ function createGeneralError(): ScraperScrapingResult {
   return {
     success: false,
     errorType: ScraperErrorTypes.General,
+  };
+}
+
+function createPasswordChangeFailure(
+  passwordChangeStatus: PasswordChangeStatus,
+  errorMessage: string,
+): ScraperScrapingResult {
+  return {
+    success: false,
+    errorType: ScraperErrorTypes.ChangePassword,
+    errorMessage,
+    passwordChangeStatus,
   };
 }
 
@@ -280,10 +292,73 @@ class BaseScraperWithBrowser<TCredentials extends ScraperCredentials> extends Ba
     }
 
     debug('check login result');
-    const current = await getCurrentUrl(this.page, true);
-    const loginResult = await getKeyByValue(loginOptions.possibleResults, current, this.page);
+    const loginResult = await this.detectLoginResult(loginOptions.possibleResults);
     debug(`handle login results ${loginResult}`);
+
+    if (loginResult === LoginResults.ChangePassword) {
+      const renewalResult = await this.renewPassword(credentials as TCredentials);
+      if (renewalResult) {
+        return renewalResult;
+      }
+    }
+
     return this.handleLoginResult(loginResult);
+  }
+
+  /**
+   * Resolves which of the `possibleResults` matches the current page.
+   */
+  protected async detectLoginResult(possibleResults: PossibleLoginResults): Promise<LoginResults> {
+    const current = await getCurrentUrl(this.page, true);
+    return getKeyByValue(possibleResults, current, this.page);
+  }
+
+  /**
+   * Scrapers that can renew an expired password override this method.
+   * It is called while the provider's change-password form is shown. It should fill and submit the form,
+   * wait for the provider's response and return the resulting login state (usually via `detectLoginResult`):
+   * `LoginResults.Success` when the new password was accepted and the user is logged in,
+   * `LoginResults.ChangePassword` when the form is still shown (the new password was rejected).
+   */
+  protected changePassword?(credentials: TCredentials, newPassword: string): Promise<LoginResults>;
+
+  /**
+   * Returns `null` when no renewal was attempted, so the caller falls back to the regular `CHANGE_PASSWORD` result.
+   */
+  protected async renewPassword(credentials: TCredentials): Promise<ScraperScrapingResult | null> {
+    const callback = this.options.onPasswordChangeRequired;
+    if (!callback || !this.changePassword) {
+      debug('password change required, no renewal configured or supported for this scraper');
+      return null;
+    }
+
+    debug('password change required, requesting a new password');
+    const newPassword = await callback({ companyId: this.options.companyId });
+    if (!newPassword) {
+      debug('no new password was provided');
+      return null;
+    }
+
+    this.emitProgress(ScraperProgressTypes.ChangingPassword);
+    let result: LoginResults;
+    try {
+      result = await this.changePassword(credentials, newPassword);
+    } catch (e) {
+      debug(`password change failed: ${(e as Error).message}`);
+      return createPasswordChangeFailure('UNKNOWN', `Password change failed: ${(e as Error).message}`);
+    }
+
+    debug(`password change result ${result}`);
+    switch (result) {
+      case LoginResults.Success:
+        this.emitProgress(ScraperProgressTypes.PasswordChanged);
+        this.emitProgress(ScraperProgressTypes.LoginSuccess);
+        return { success: true, passwordChangeStatus: 'CHANGED' };
+      case LoginResults.ChangePassword:
+        return createPasswordChangeFailure('REJECTED', 'The new password was rejected by the provider');
+      default:
+        return createPasswordChangeFailure('UNKNOWN', `Unexpected state after password change: ${result}`);
+    }
   }
 
   async terminate(_success: boolean) {

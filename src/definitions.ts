@@ -105,6 +105,8 @@ export enum ScraperProgressTypes {
   LoginSuccess = 'LOGIN_SUCCESS',
   LoginFailed = 'LOGIN_FAILED',
   ChangePassword = 'CHANGE_PASSWORD',
+  ChangingPassword = 'CHANGING_PASSWORD',
+  PasswordChanged = 'PASSWORD_CHANGED',
   EndScraping = 'END_SCRAPING',
   Terminating = 'TERMINATING',
 }

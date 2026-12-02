@@ -28,6 +28,24 @@ export type OptInFeatures =
   | 'mizrahi:pendingIfHasGenericDescription'
   | 'mizrahi:pendingIfTodayTransaction';
 
+/**
+ * Outcome of an automatic password renewal (see `ScraperOptions.onPasswordChangeRequired`).
+ * - `CHANGED` - the provider accepted the new password and the login continued with it.
+ * - `REJECTED` - the provider refused the new password (e.g. password policy); the old password is still active.
+ * - `UNKNOWN` - the new password was submitted but the outcome could not be verified. The next login should
+ *   try the new password first and fall back to the old one.
+ */
+export type PasswordChangeStatus = 'CHANGED' | 'REJECTED' | 'UNKNOWN';
+
+export interface PasswordChangeRequest {
+  companyId: CompanyTypes;
+}
+
+/**
+ * Return the new password to use, or `undefined`/`null` to skip the renewal and fail with `CHANGE_PASSWORD`.
+ */
+export type PasswordChangeCallback = (request: PasswordChangeRequest) => Promise<string | undefined | null>;
+
 export interface FutureDebit {
   amount: number;
   amountCurrency: string;
@@ -171,6 +189,16 @@ export type ScraperOptions = ScraperBrowserOptions & {
    * Opt-in features for the scrapers, allowing safe rollout of new breaking changes.
    */
   optInFeatures?: Array<OptInFeatures>;
+
+  /**
+   * Called when the provider forces a password change during login.
+   * Return the new password and the scraper will submit it on the provider's change-password form and continue
+   * scraping. Persist the new password only after checking `passwordChangeStatus` on the result.
+   *
+   * Only scrapers that implement a change-password flow use it; for the others (or when the callback
+   * returns nothing) the result is the usual `CHANGE_PASSWORD` error.
+   */
+  onPasswordChangeRequired?: PasswordChangeCallback;
 };
 
 export interface OutputDataOptions {
@@ -186,6 +214,7 @@ export interface ScraperScrapingResult {
   futureDebits?: FutureDebit[];
   errorType?: ScraperErrorTypes;
   errorMessage?: string; // only on success=false
+  passwordChangeStatus?: PasswordChangeStatus; // only when a password renewal was attempted
 }
 
 export interface Scraper<TCredentials extends ScraperCredentials> {
@@ -213,4 +242,5 @@ export interface ScraperLoginResult {
   errorType?: ScraperErrorTypes;
   errorMessage?: string; // only on success=false
   persistentOtpToken?: string;
+  passwordChangeStatus?: PasswordChangeStatus;
 }
